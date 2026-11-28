@@ -200,10 +200,12 @@ import torch.nn.functional as F
 
 def sample_from(probs, gen):
     # TODO: multinomial draw as an int
+    # probs is a 1-d tensor
     return torch.multinomial(probs, 1, generator=gen).item()
 
 def next_probs(logits_row, temperature):
     # TODO: softmax at temperature, or one-hot argmax at temperature 0
+    # logits_row is a 1-d tensor
     if temperature == 0:
         max_id = torch.argmax(logits_row)
         return F.one_hot(max_id, num_classes=len(logits_row)).float()
