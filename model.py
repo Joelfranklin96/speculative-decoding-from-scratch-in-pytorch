@@ -123,6 +123,7 @@ class TinyGPT(nn.Module):
 
     def forward(self, idx, cache=None, return_hidden=False):
         # TODO: positions offset by the cached length; return (logits, new_cache[, hidden])
+        # idx is a 2-D tensor of shape (B, T)
         new_cache = []
         T = idx.shape[-1]
         if cache is None:
@@ -343,4 +344,80 @@ def tokens_per_pass(tokens, stats):
 
 def acceptance_rate(stats):
     return stats['accepted'] / stats['examined']
+
+# Step 8 - check_distribution
+import torch
+
+@torch.no_grad()
+def exact_next_probs(model, prefix, temperature=1.0):
+    logits, _ = model(prefix)
+    logits = logits[0, -1, :]
+    probs = next_probs(logits, temperature)
+    return probs
+
+def total_variation(p, q):
+    return (0.5 * torch.sum(torch.abs(p - q))).item()
+
+@torch.no_grad()
+def first_token_histogram(target, draft, prefix, n_samples, gen, accept_all=False):
+    # TODO: n_sa
+    first_tokens = []
+    hashmap = {}
+    while sample < n_samples:
+        draft_ids, draft_probs = draft_tokens(draft, prefix, gamma=1, gen=gen)
+        if accept_all:
+            first_tokens.append(draft_ids[0])
+            hashmap[draft_ids[0]] = hashmap.get(draft_ids[0], 0) + 1
+        else:
+            new_prefix = torch.cat((prefix, draft_ids), dim=0)
+            logits = target(new_prefix)
+            logits = logits[0, -2:, :]
+            vocab = logits.shape[1]
+            target_probs = torch.empty(0, vocab)
+            for i in range(2):
+                logits_row = logits[i, :]
+                probs = next_probs(logits_row, temperature=1.0)
+                target_probs = target_probs.cat((target_probs, probs.reshape(1, -1)), dim=0)
+            tokens, _ = verify_tokens(target_probs, draft_ids, draft_probs)
+            first_tokens.append(tokens[0])
+            hashmap[tokens[0]] = hashmap.get(tokens[0], 0) + 1
+
+        sample += 1
+    
+    emp_dist = torch.tensor([hashmap.get(i, 0) / n_samples for i in range(target.vocab)])
+    return emp_dist
+    
+
+@torch.no_grad()
+def hardest_prefix(target, draft, data, length=20, stride=50):
+    i = 0
+    max_index = i
+    max_var = 0
+    prefix = data[i:i + length]
+    while len(prefix) >= length:
+        p = exact_next_probs(target, prefix, temperature=1.0)
+        q = exact_next_probs(draft, prefix, temperature=1.0)
+        var = total_variation(p, q)
+        if var > max_var:
+            max_index = i
+            max_var = var
+        i += stride
+        prefix = data[i:i + length]
+    return data[max_index:max_index + length]
+
+
+def check_distribution(target, draft, prefix, n_samples=2000, gen=None):
+    # TODO: {'tv_speculative', 'tv_accept_all', 'tv_draft'}
+    hashmap = {}
+    target_dist = exact_next_probs(target, prefix, temperature=1.0)
+    speculative_emp = first_token_histogram(target, draft, prefix, n_samples, gen, accept_all=False)
+    hashmap['tv_speculative'] = total_variation(target_dist, speculative_emp)
+
+    accept_all_emp = first_token_histogram(target, draft, prefix, n_samples, gen, accept_all=True)
+    hashmap['tv_accept_all'] = total_variation(target_dist, accept_all_emp)
+
+    draft_dist = exact_next_probs(draft, prefix, temperature=1.0)
+    hashmap['tv_draft'] = total_variation(target_dist, draft_dist)
+
+    return hashmap
 
