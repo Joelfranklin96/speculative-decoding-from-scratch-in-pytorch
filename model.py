@@ -350,7 +350,8 @@ import torch
 
 @torch.no_grad()
 def exact_next_probs(model, prefix, temperature=1.0):
-    logits, _ = model(prefix)
+    # prefix is a 1-d tensor
+    logits, _ = model(prefix.reshape(1, -1))
     logits = logits[0, -1, :]
     probs = next_probs(logits, temperature)
     return probs
@@ -361,25 +362,24 @@ def total_variation(p, q):
 @torch.no_grad()
 def first_token_histogram(target, draft, prefix, n_samples, gen, accept_all=False):
     # TODO: n_sa
-    first_tokens = []
     hashmap = {}
+    sample = 0
     while sample < n_samples:
         draft_ids, draft_probs = draft_tokens(draft, prefix, gamma=1, gen=gen)
         if accept_all:
-            first_tokens.append(draft_ids[0])
-            hashmap[draft_ids[0]] = hashmap.get(draft_ids[0], 0) + 1
+            token_id = draft_ids[0].item()
+            hashmap[token_id] = hashmap.get(token_id, 0) + 1
         else:
             new_prefix = torch.cat((prefix, draft_ids), dim=0)
-            logits = target(new_prefix)
+            logits, _ = target(new_prefix.reshape(1, -1))
             logits = logits[0, -2:, :]
             vocab = logits.shape[1]
             target_probs = torch.empty(0, vocab)
             for i in range(2):
                 logits_row = logits[i, :]
                 probs = next_probs(logits_row, temperature=1.0)
-                target_probs = target_probs.cat((target_probs, probs.reshape(1, -1)), dim=0)
-            tokens, _ = verify_tokens(target_probs, draft_ids, draft_probs)
-            first_tokens.append(tokens[0])
+                target_probs = torch.cat((target_probs, probs.reshape(1, -1)), dim=0)
+            tokens, _ = verify_tokens(target_probs, draft_ids, draft_probs, gen=gen)
             hashmap[tokens[0]] = hashmap.get(tokens[0], 0) + 1
 
         sample += 1
@@ -409,6 +409,7 @@ def hardest_prefix(target, draft, data, length=20, stride=50):
 def check_distribution(target, draft, prefix, n_samples=2000, gen=None):
     # TODO: {'tv_speculative', 'tv_accept_all', 'tv_draft'}
     hashmap = {}
+
     target_dist = exact_next_probs(target, prefix, temperature=1.0)
     speculative_emp = first_token_histogram(target, draft, prefix, n_samples, gen, accept_all=False)
     hashmap['tv_speculative'] = total_variation(target_dist, speculative_emp)
