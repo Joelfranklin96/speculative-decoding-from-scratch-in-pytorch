@@ -442,3 +442,65 @@ def acceptance_by_gamma(target, draft, prompt, n, gammas, gen_seed=0):
         'formula': expected_tokens_per_pass(alpha, gamma)}
     return ans
 
+# Step 10 - NgramModel
+import torch
+
+class NgramModel:
+    def __init__(self, n, vocab, k=0.1):
+        self.n, self.vocab, self.k = n, vocab, k
+        self.counts = {}
+
+    def fit(self, ids):
+        # TODO: count next tokens per (n-1)-token context
+        ids = list(ids)
+        l = len(ids)
+        for i in range(l - self.n + 1):
+            context = tuple(ids[i: i + self.n - 1])
+            value = ids[i + self.n - 1]
+            self.counts.setdefault(context, {})
+            self.counts[context][value] = self.counts[context].get(value, 0) + 1
+            self.counts[context]['total'] = self.counts[context].get('total', 0) + 1
+
+    def probs(self, context):
+        # TODO: smoothed distribution, uniform when unseen or context too short
+        prob = [0 for i in range(self.vocab)]
+        if isinstance(context, torch.Tensor):
+            context = context.tolist()
+
+        if len(context) < self.n - 1:
+            prob = [1/self.vocab for i in range(self.vocab)]
+            return torch.tensor(prob)
+
+        context = tuple(context[-(self.n - 1):]) 
+        count_hash = self.counts.get(context, {})
+        for i in range(self.vocab):
+            prob[i] = (count_hash.get(i, 0) + self.k) / ((count_hash.get('total', 0) + (self.k * self.vocab)))
+        
+        return torch.tensor(prob)
+
+
+
+    def draft(self, prefix, gamma, gen=None, greedy=False):
+        # TODO: (ids (gamma,), probs (gamma, vocab))
+        count = 0
+        draft_ids = torch.empty(0, dtype=torch.long)
+        draft_probs = torch.empty(0, self.vocab)
+        while count < gamma:
+            prob = self.probs(prefix)
+            if greedy:
+                draft_id = torch.argmax(prob)
+            else:
+                draft_id = torch.tensor(sample_from(prob, gen))
+            draft_id = draft_id.unsqueeze(0)
+            prefix = torch.cat((prefix, draft_id), dim=-1)
+            draft_ids = torch.cat((draft_ids, draft_id), dim=-1)
+            draft_probs = torch.cat((draft_probs, prob.reshape(1, -1)), dim=0)
+            count += 1
+        return (draft_ids, draft_probs)
+
+    def draft_fn(self, gen=None, greedy=False):
+        
+        def f(prefix, gamma):
+            return self.draft(prefix, gamma, gen, greedy)
+        return f
+
