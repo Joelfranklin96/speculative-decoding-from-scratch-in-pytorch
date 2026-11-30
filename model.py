@@ -422,3 +422,23 @@ def check_distribution(target, draft, prefix, n_samples=2000, gen=None):
 
     return hashmap
 
+# Step 9 - expected_tokens_per_pass
+import torch
+
+def expected_tokens_per_pass(alpha, gamma):
+    if alpha == 1:
+        return gamma + 1
+    return (1 - ((alpha)**(gamma + 1))) / (1-alpha)
+
+def acceptance_by_gamma(target, draft, prompt, n, gammas, gen_seed=0):
+    # TODO: gamma -> {'alpha', 'measured', 'formula'}
+    ans = {}
+    for gamma in gammas:
+        g = torch.Generator().manual_seed(gen_seed)
+        draft_fn = model_draft_fn(draft, temperature=1.0, gen=g)
+        (speculated_tokens, stats) = speculative_generate(target, draft_fn, prompt, n, gamma=gamma, temperature=1.0, gen=g)
+        alpha = acceptance_rate(stats)
+        ans[gamma] = {'alpha' : alpha, 'measured': tokens_per_pass(speculated_tokens, stats),
+        'formula': expected_tokens_per_pass(alpha, gamma)}
+    return ans
+
