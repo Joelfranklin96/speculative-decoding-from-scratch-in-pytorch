@@ -452,7 +452,8 @@ class NgramModel:
 
     def fit(self, ids):
         # TODO: count next tokens per (n-1)-token context
-        ids = list(ids)
+        if isinstance(ids, torch.Tensor):
+            ids = ids.tolist()
         l = len(ids)
         for i in range(l - self.n + 1):
             context = tuple(ids[i: i + self.n - 1])
@@ -503,4 +504,32 @@ class NgramModel:
         def f(prefix, gamma):
             return self.draft(prefix, gamma, gen, greedy)
         return f
+
+# Step 11 - ngram_speculation
+import torch
+
+def ngram_speculation(target, ngram, prompt, n, gamma=4, gen=None):
+    # prompt is a 1-d tensor
+    draft_fn = ngram.draft_fn(gen=gen, greedy=False)
+    return speculative_generate(target, draft_fn, 
+    prompt, n, gamma, temperature=1.0, gen=gen)
+
+
+def prompt_lookup_model(prompt, n, vocab):
+    ngram_model = NgramModel(n, vocab)
+    ngram_model.fit(prompt)
+    return ngram_model
+
+def compare_drafters(target, draft, ngram, prompt, n, gamma=4, seed=0):
+    # TODO: {'model': tokens_per_pass, 'ngram': tokens_per_pass}
+    g1 = torch.Generator().manual_seed(seed)
+    generated_tokens_ngram, ngram_stats = ngram_speculation(target, ngram, prompt, n, gamma, g1)
+    g2 = torch.Generator().manual_seed(seed)
+    draft_fn = model_draft_fn(draft, temperature=1.0, gen=g2)
+    generated_tokens_model, model_stats = speculative_generate(target, draft_fn, prompt, n, gamma=gamma, temperature=1.0, gen=g2)
+
+    ngram_tokens_per_pass = tokens_per_pass(generated_tokens_ngram, ngram_stats)
+    model_tokens_per_pass = tokens_per_pass(generated_tokens_model, model_stats)
+
+    return {'model': model_tokens_per_pass, 'ngram': ngram_tokens_per_pass}
 
