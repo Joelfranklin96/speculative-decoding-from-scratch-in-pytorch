@@ -332,11 +332,11 @@ def speculative_generate(target, draft_fn, prompt, n, gamma=4, temperature=1.0, 
         target_passes += 1
         rounds += 1
     
-    speculated_tokens = prompt[initial_prompt_len:initial_prompt_len + n].tolist()
+    final_generated_tokens = prompt[initial_prompt_len:initial_prompt_len + n].tolist()
     drafted = gamma * rounds
     stats = {'target_passes': target_passes, 'rounds': rounds, 'drafted': drafted,
     'examined': examined, 'accepted': accepted}
-    return (speculated_tokens, stats)
+    return (final_generated_tokens, stats)
 
 
 def tokens_per_pass(tokens, stats):
