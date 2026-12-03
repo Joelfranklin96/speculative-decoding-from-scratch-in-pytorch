@@ -535,3 +535,64 @@ def compare_drafters(target, draft, ngram, prompt, n, gamma=4, seed=0):
 
     return {'model': model_tokens_per_pass, 'ngram': ngram_tokens_per_pass}
 
+# Step 12 - MedusaHeads
+import torch
+import torch.nn as nn
+
+class MedusaHeads(nn.Module):
+    def __init__(self, d, vocab, k):
+        super().__init__()
+        # TODO: k heads Linear(d, d) -> SiLU -> Linear(d, vocab)
+        self.d = d 
+        self.vocab = vocab
+        self.k = k
+        self.heads = nn.ModuleList([nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, vocab)) for _ in range(k)])
+
+    def forward(self, hidden):
+        # TODO: stack head outputs -> (k, ..., vocab)
+        # hidden is of shape (B, T, d) during training and (B, d) during inference
+        # final output is of shape (k, B, T, vocab) during training and (k, B, vocab) during inference
+        output = []
+        for head in self.heads:
+            output.append(head(hidden))
+        
+        return torch.stack(output, dim=0)
+
+
+def get_medusa_batch(data, batch, seq_len, k, gen):
+    # TODO: x (batch, seq_len); ys (k, batch, seq_len) with ys[j, :, t] = token at t + 2 + j
+    # x is of shape (B, T). ys is of shape (k, B, T)
+    ids = torch.randint(0, len(data) - seq_len - k - 2, (batch,), generator=gen)
+    x = torch.empty(0, seq_len, dtype=torch.long)
+    ys = torch.empty((k, 0, seq_len), dtype=torch.long)
+    for i in ids:
+        new_x = data[i: i + seq_len]
+        x = torch.cat((x, new_x.reshape(1, -1)), dim=0)
+        y = []
+        for j in range(1, k + 1):
+            new_y = data[i + 1 + j: i + 1 + j + seq_len]
+            y.append(new_y.reshape(1, -1))
+        y = torch.stack(y, dim=0)
+        ys = torch.cat((ys, y), dim=1)
+    return (x, ys)
+
+        
+def train_medusa(target, heads, data, steps, lr=3e-3, batch=32, seq_len=64, seed=0):
+    # TODO: frozen target hidden states; train heads on mean cross-entropy; return losses
+    gen = torch.Generator().manual_seed(seed)
+    optimizer = torch.optim.AdamW(heads.parameters(), lr=lr)
+    cache = None
+    losses = []
+    for step in range(steps):
+        x, ys = get_medusa_batch(data, batch, seq_len, heads.k, gen)
+        with torch.no_grad():
+            logits, _, hidden = target(x, cache, return_hidden=True)
+        d, vocab = target.d, target.vocab
+        output = heads(hidden)
+        loss = nn.functional.cross_entropy(output.reshape(-1, vocab), ys.reshape(-1))
+        losses.append(loss.item())
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+    return losses
+
