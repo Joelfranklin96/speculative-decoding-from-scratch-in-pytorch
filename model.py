@@ -120,6 +120,7 @@ class TinyGPT(nn.Module):
         self.ln = nn.LayerNorm(d)
         self.head = nn.Linear(d, vocab, bias=False)
         self.vocab = vocab
+        self.d = d
 
     def forward(self, idx, cache=None, return_hidden=False):
         # TODO: positions offset by the cached length; return (logits, new_cache[, hidden])
