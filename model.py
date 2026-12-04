@@ -326,9 +326,9 @@ def speculative_generate(target, draft_fn, prompt, n, gamma=4, temperature=1.0, 
         tokens, n_accepted = verify_tokens(target_probs, draft_ids, draft_probs, gen)
         accepted += n_accepted
         if n_accepted == gamma:
-            examined += gamma
+            examined += n_accepted
         else:
-            examined += len(tokens)
+            examined += n_accepted + 1
         tokens = torch.tensor(tokens)
         prompt = torch.cat((prompt, tokens), dim=0)
         total_tokens += n_accepted + 1
