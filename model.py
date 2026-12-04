@@ -597,3 +597,75 @@ def train_medusa(target, heads, data, steps, lr=3e-3, batch=32, seq_len=64, seed
         optimizer.step()
     return losses
 
+# Step 13 - medusa_generate
+import torch
+
+@torch.no_grad()
+def medusa_draft(heads, hidden_row, temperature=1.0, gen=None):
+    # TODO: sample one token from each head; (ids (k,), probs (k, vocab))
+    output = heads(hidden_row.reshape(1, -1)) # output is of shape (k, 1, vocab)
+    draft_ids = torch.empty(0, dtype=torch.long)
+    draft_probs = torch.empty(0, heads.vocab)
+    for i in range(heads.k):
+        probs = next_probs(output[i, 0, :], temperature)
+        draft_probs = torch.cat((draft_probs, probs.reshape(1, -1)), dim=0)
+        idx = sample_from(probs, gen)
+        draft_ids = torch.cat((draft_ids, torch.tensor([idx])), dim=0)
+    return (draft_ids, draft_probs)
+
+@torch.no_grad()
+def medusa_generate(target, heads, prompt, n, temperature=1.0, gen=None):
+    # TODO: one target pass per round; carry ids, x_next and hidden between rounds
+    vocab = target.vocab
+    k = heads.k
+    hidden = None
+    initial_l = len(prompt)
+    total_tokens_gen = 0
+    target_passes = 0
+    rounds = 0
+    examined = 0
+    accepted = 0
+    while total_tokens_gen < n:
+        l = len(prompt)
+        if hidden is None:
+            logits, _, hidden = target(prompt.reshape(1, -1), return_hidden=True)
+            logits_row = logits[0, -1, :]
+            probs = next_probs(logits_row, temperature)
+            next_id = sample_from(probs, gen)
+            target_passes += 1
+        else:
+            next_id = verified_tokens[-1]
+        
+        hidden_row = hidden[0, -1, :]
+        draft_ids, draft_probs = medusa_draft(heads, hidden_row, temperature=temperature, gen=gen)
+        
+        target_prompt = torch.cat((prompt, torch.tensor([next_id]), draft_ids), dim=0)
+        logits, _, hidden = target(target_prompt.reshape(1, -1), return_hidden=True)
+        target_prompt_l = len(target_prompt)
+        target_probs = torch.empty((0, vocab))
+        for i in range(l, target_prompt_l):
+            logits_row = logits[0, i, :]
+            probs_row = next_probs(logits_row, temperature)
+            target_probs = torch.cat((target_probs, probs_row.reshape(1, -1)), dim=0)
+
+        verified_tokens, n_accepted = verify_tokens(target_probs, draft_ids, draft_probs, gen=gen)
+        verified_tokens = torch.tensor(verified_tokens)
+
+        prompt = torch.cat((prompt, torch.tensor([next_id]), verified_tokens[:-1]), dim=0)
+        new_prompt_l = len(prompt)
+        hidden = hidden[:, :new_prompt_l, :]
+        total_tokens_gen += n_accepted + 1
+        target_passes += 1
+        rounds += 1
+        accepted += n_accepted
+        if n_accepted == k:
+            examined += n_accepted
+        else:
+            examined += n_accepted + 1
+
+    drafted = k * rounds
+    final_generated_tokens = prompt[initial_l:initial_l + n].tolist()
+    stats = {'target_passes': target_passes, 'rounds': rounds, 'drafted': drafted,
+    'examined': examined, 'accepted': accepted}
+    return (final_generated_tokens, stats)
+
