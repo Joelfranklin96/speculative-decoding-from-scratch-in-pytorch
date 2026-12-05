@@ -669,3 +669,60 @@ def medusa_generate(target, heads, prompt, n, temperature=1.0, gen=None):
     'examined': examined, 'accepted': accepted}
     return (final_generated_tokens, stats)
 
+# Step 14 - speedup_table
+import torch
+
+def simulated_speedup(tokens_per_pass, gamma, draft_cost):
+    return tokens_per_pass / (1 + (gamma * draft_cost))
+
+def speedup_table(rows, draft_costs):
+    output = []
+    for row in rows:
+        name, tokens, stats, gamma = row
+        tpp = tokens_per_pass(tokens, stats)
+        c = draft_costs[name]
+        s = simulated_speedup(tpp, gamma, c)
+        output.append(f"{name:12s} tokens/pass {tpp:5.2f}  draft cost {gamma * c:4.2f}  speedup {s:4.2f}x")
+    return output
+
+def best_method(lines):
+    best_name = None
+    best_speedup = float("-inf")
+
+    for line in lines:
+        parts = line.split()
+        name = parts[0]
+        speedup = float(parts[-1].rstrip("x"))
+
+        if speedup > best_speedup:
+            best_speedup = speedup
+            best_name = name
+
+    return best_name
+
+def run_all_methods(target, draft, ngram, heads, prompt, n, gamma=4, seed=0):
+    # TODO: rows (name, tokens, stats, gamma) for plain, draft-target, ngram, medusa
+    
+    gen = torch.Generator().manual_seed(seed)
+    plain_tokens, passes = generate(target, prompt, n, gen=gen)
+    plain_stats = {'target_passes': passes, 'rounds': passes, 'drafted': 0,
+    'examined': 0, 'accepted': 0}
+
+    gen = torch.Generator().manual_seed(seed)
+    draft_fn = model_draft_fn(draft, gen=gen)
+    draft_tokens, draft_stats = speculative_generate(target, draft_fn, prompt, n, gamma=gamma, gen=gen)
+
+    gen = torch.Generator().manual_seed(seed)
+    ngram_tokens, ngram_stats = ngram_speculation(target, ngram, prompt, n, gamma=gamma, gen=gen)
+
+    gen = torch.Generator().manual_seed(seed)
+    medusa_tokens, medusa_stats = medusa_generate(target, heads, prompt, n, gen=gen)
+
+    rows = [
+    ("plain", plain_tokens, plain_stats, 0),
+    ("draft-target", draft_tokens, draft_stats, gamma),
+    ("ngram", ngram_tokens, ngram_stats, gamma),
+    ("medusa", medusa_tokens, medusa_stats, heads.k)]
+
+    return rows
+
